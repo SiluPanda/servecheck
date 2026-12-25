@@ -2,210 +2,166 @@
 
 [![CI](https://github.com/SiluPanda/servecheck/actions/workflows/ci.yml/badge.svg)](https://github.com/SiluPanda/servecheck/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SiluPanda/servecheck)](https://github.com/SiluPanda/servecheck/releases)
+[![Go](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**15-second conformance probe & offline GGUF/Jinja2 doctor for local and self-hosted OpenAI-compatible LLM servers (`vLLM`, `llama-server`, `SGLang`, `Ollama`, `mlx-lm`).**
+**Zero-GPU HuggingFace/GGUF chat-template doctor and 15-second conformance probe for local OpenAI-compatible LLM servers (`vLLM`, `llama-server`, `SGLang`, `Ollama`, `mlx-lm`).**
 
-`servecheck` catches the silent server-side tool-calling, `<think>`-tag, streaming, and KV-cache bugs that break coding agents — and prints **exact copy-paste server CLI flag fixes**.
+`servecheck` catches silent tool-calling drops, `<think>` tag leaks, streaming parser bugs (such as angle-bracket swallowing in [vllm#65934](https://github.com/vllm-project/vllm/issues/65934)), and Turn-2 KV-cache prefix breaks, then emits copy-paste server CLI flags or exports a verified prefix-stable Jinja2 template (`--write-fixed-template`).
 
-Single static Go binary (`CGO_ENABLED=0`). Zero Python. Read-only diagnostic CLI.
+Single static Go binary (`CGO_ENABLED=0`). Zero Python. Read-only diagnostic CLI. Zero GPU, zero API keys, and zero telemetry required for `demo`, `hf`, and `gguf`.
 
----
-
-## Why `servecheck`?
-
-Local LLM servers fail coding agents in subtle ways that return **HTTP 200 OK**:
-
-- Nested JSON schemas silently drop required fields on ~8% of tool calls without `--tool-strict-level parameter`
-- `<tool_call>` decoy text discussed inside `<think>` reasoning misfires as a live tool call
-- Reasoning models swallow tool calls inside `<think>` / `reasoning_content` and return `finish_reason: "stop"` with empty `tool_calls`
-- Streaming tool parsers swallow leading `<p>` / `<` tokens in HTML prose (`vllm#65934`) or emit negative `tool_index: -1` deltas under MTP/speculative decoding
-- `.reasoning` vs `.reasoning_content` wire divergence breaks downstream agent SDKs
-- Embedded GGUF Jinja2 chat templates retroactively strip Turn 1 `<think>` blocks or inject live `strftime_now()` timestamps — silently collapsing Turn 2 KV-cache hits from ~96% to ~4%
-
-`servecheck` diagnoses all of these in ~15 seconds against a live server — or in **<40ms completely offline with zero GPU** against any `.gguf` binary header or `tokenizer_config.json`.
+![servecheck demo](docs/assets/demo.gif)
 
 ---
 
-## Example Output
+## Live Top-25 HuggingFace Chat-Template & KV-Cache Audit (2026-12-25)
 
-### Live Server Conformance Probe
+Using `servecheck hf` (fetching only `tokenizer_config.json` / `chat_template.jinja`, **455.9 KB total across 25 repos**, zero model weights, **3.75s total wall-clock**, median **131ms/model**):
 
-```text
-$ servecheck http://localhost:8000/v1 --model Qwen/Qwen3-32B
-servecheck v0.1.0 http://localhost:8000/v1 (Qwen/Qwen3-32B)
-Detected engine: vLLM 0.28.1 [header:x-vllm-version] | Elapsed: 9.82s
+- **Only 6/25 (24%) passed all 6 doctor checks cleanly.**
+- **17/25 (68%) failed at least one check**, plus **2/25** with `WARN`-only midnight date-injection flags.
+- **7/25 broke Turn 1 -> Turn 2 KV-cache byte-prefix stability** (`Qwen3` family at byte 1018, `GLM-4.5` family at byte 1071, `Mistral-Nemo-Instruct-2407` at byte 543).
+- **10/25 silently dropped top-level OpenAI/HF `tools` definitions** (`DeepSeek-R1`, `DeepSeek-V3`, `DeepSeek-V3.1`, `phi-4`, `Phi-4-mini-instruct`, `glm-4-9b-chat`, `Hermes-3-Llama-3.1-8B` default template, `OLMo-2`, `SmolLM2`).
 
-  [PASS] models_endpoint              model "Qwen/Qwen3-32B" advertised (1 model(s))
-  [PASS] basic_chat                   OK (TTFT 42ms, 86.4 tok/s)
-  [PASS] single_tool_call             valid JSON args, non-empty id, finish_reason="tool_calls"
-  [FAIL] strict_nested_schema         [SCHEMA_BUG] 1/3 calls failed nested schema validation (call 2: dropped required field "target.path")
-  [PASS] parallel_tool_calls          2 parallel tool calls with distinct IDs (Tokyo & Paris)
-  [PASS] tool_role_roundtrip          multi-turn assistant(tool_calls) -> tool -> assistant roundtrip succeeded
-  [FAIL] think_decoy_isolation        [SERVER_PARSER_BUG] decoy <tool_call> text in prose/reasoning misfired as live tool call (delete_all)
-  [PASS] tool_swallowed_in_think      tool call add(a=2, b=3) extracted cleanly alongside reasoning
-  [WARN] reasoning_field_compat       [SERVER_PARSER_BUG] emits .reasoning without .reasoning_content (SGLang/ADK/Cursor clients expect .reasoning_content)
-  [PASS] stream_tool_delta            reassembled valid delta.tool_calls across 8 SSE chunks + [DONE]
-  [FAIL] stream_angle_bracket         [SERVER_PARSER_BUG] streaming tool parser swallowed leading angle-bracket tag (got "ok</p> <div>hello</div>")
-  [PASS] json_schema_response_format  strict json_schema response_format returned valid conforming JSON
-  [FAIL] multi_tool_kv_prefix         [KV_CACHE_BREAK] Turn 2 KV prefix cache hit collapsed to 4% (38/960 tok via usage.prompt_tokens_details.cached_tokens)
+| Model | Commit | Time | `tool_render` | `prefix_stability` | `dynamic_time` | Verdict | Key Finding |
+|---|---|---:|---|---|---|---|---|
+| [`Qwen/Qwen3-32B`](benchmarks/results/Qwen__Qwen3-32B.json) | `9216db57` | 142ms | PASS | **FAIL** | PASS | 4P/1W/1F | Turn 2 strips Turn 1 `<think>` at byte 1018 (KV-cache break) |
+| [`Qwen/Qwen3-235B-A22B`](benchmarks/results/Qwen__Qwen3-235B-A22B.json) | `8efa6172` | 129ms | PASS | **FAIL** | PASS | 4P/1W/1F | Turn 2 strips Turn 1 `<think>` at byte 1018 (KV-cache break) |
+| [`zai-org/GLM-4.5`](benchmarks/results/zai-org__GLM-4.5.json) | `cbb2c7cf` | 131ms | PASS | **FAIL** | PASS | 5P/0W/1F | Turn 2 strips Turn 1 `<think>` at byte 1071 (KV-cache break) |
+| [`mistralai/Mistral-Nemo-Instruct-2407`](benchmarks/results/mistralai__Mistral-Nemo-Instruct-2407.json) | `04d8a905` | 128ms | PASS | **FAIL** | PASS | 5P/0W/1F | Drops system prompt from Turn 1 at byte 543 (KV-cache break) |
+| [`deepseek-ai/DeepSeek-V3.1`](benchmarks/results/deepseek-ai__DeepSeek-V3.1.json) | `c0781d03` | 139ms | **FAIL** | PASS | PASS | 4P/0W/2F | Silently drops `tools`; unbalanced `<think>` (`open=1, close=2`) |
+| [`deepseek-ai/DeepSeek-R1`](benchmarks/results/deepseek-ai__DeepSeek-R1.json) | `56d4cbbb` | 137ms | **FAIL** | PASS | PASS | 5P/0W/1F | Silently drops `tools` definitions |
+| [`microsoft/phi-4`](benchmarks/results/microsoft__phi-4.json) | `2db69c1c` | 125ms | **FAIL** | PASS | PASS | 5P/0W/1F | Silently drops `tools` definitions |
+| [`NousResearch/Hermes-3-Llama-3.1-8B`](benchmarks/results/NousResearch__Hermes-3-Llama-3.1-8B.json) | `896ea440` | 131ms | **FAIL** | PASS | PASS | 5P/0W/1F | Default template (341B) ignores `tools` (needs named `tool_use`) |
+| [`HuggingFaceTB/SmolLM3-3B`](benchmarks/results/HuggingFaceTB__SmolLM3-3B.json) | `fcdab600` | 141ms | PASS | PASS | **WARN** | 5P/1W/0F | Injects `strftime_now` date at byte 78 (midnight KV bust) |
+| [`Qwen/Qwen3-Coder-30B-A3B-Instruct`](benchmarks/results/Qwen__Qwen3-Coder-30B-A3B-Instruct.json) | `b2cff646` | 131ms | PASS | PASS | PASS | **6P/0W/0F** | Clean: tools + Turn 1 -> Turn 2 byte-prefix stable |
+| [`allenai/Olmo-3-7B-Instruct`](benchmarks/results/allenai__Olmo-3-7B-Instruct.json) | `6e5971d9` | 129ms | PASS | PASS | PASS | **6P/0W/0F** | Clean: tools + Turn 1 -> Turn 2 byte-prefix stable |
+| [`moonshotai/Kimi-K2-Instruct`](benchmarks/results/moonshotai__Kimi-K2-Instruct.json) | `fd1984e2` | 131ms | PASS | PASS | PASS | **6P/0W/0F** | Clean: tools + Turn 1 -> Turn 2 byte-prefix stable |
 
-Recommended server fixes (vLLM / qwen3):
-  + --enable-auto-tool-choice --tool-strict-level parameter --tool-call-parser qwen3_coder
-      Enables Qwen3-aware tool parsing, strict parameter grammar enforcement (fixes ~8% nested schema drops), and angle-bracket streaming isolation. (fixes: strict_nested_schema, think_decoy_isolation, stream_angle_bracket)
-  + --reasoning-parser qwen3
-      Splits <think> blocks cleanly into reasoning fields and prevents tool parser collisions inside reasoning. (fixes: think_decoy_isolation, reasoning_field_compat)
-  + --enable-prefix-caching --chat-template /path/to/prefix_stable_template.jinja
-      Enables Automatic Prefix Caching (APC); ensure your chat template does not strip prior-turn <think> blocks, inject live timestamps, or reorder tool-arg JSON keys. (fixes: multi_tool_kv_prefix)
-
-Summary: 8 PASS, 1 WARN, 4 FAIL (exit 1)
-```
-
-### Offline GGUF & Jinja2 Template Doctor (`<40ms`, Zero GPU)
-
-```text
-$ servecheck gguf ./Qwen3-35B-A3B-Q4_K_M.gguf
-servecheck gguf v0.1.0 ./Qwen3-35B-A3B-Q4_K_M.gguf (gguf-v3)
-Metadata: model=Qwen3-35B-A3B-Q4_K_M | arch=qwen3 | tensors=256 | kv=32 | bos="<|im_start|>" | eos="<|im_end|>" | elapsed=14ms
-
-  [PASS] template_present             extracted chat_template (2140 bytes)
-  [PASS] template_syntax_parse        Jinja2 chat_template parsed cleanly
-  [PASS] template_tool_render         rendered tool definitions + multi-tool calls + role="tool" cleanly (1482 bytes)
-  [FAIL] template_prefix_stability    [KV_CACHE_BREAK] Turn 2 mutated Turn 1 prefix at byte 742 (retroactively stripped Turn 1 <think> block) — busts llama.cpp/vLLM KV cache!
-  [PASS] template_dynamic_time        no dynamic date/time injection detected (prompt prefix is time-invariant)
-  [WARN] template_think_tool_hygiene  [KV_CACHE_BREAK] template contains last_query_index + </think> logic (risk of retroactive thinking strip on multi-turn)
-
-Recommended server fixes (llama-server / qwen3):
-  + --jinja --cache-reuse 256 --chat-template-file ./fixed_prefix_stable.jinja
-      Override the embedded GGUF template with a prefix-stable Jinja template (do not strip prior-turn <think> blocks or inject strftime_now) and enable KV cache slot reuse. (fixes: template_prefix_stability, template_think_tool_hygiene)
-
-Summary: 4 PASS, 1 WARN, 1 FAIL (exit 1)
-```
+Full 25-model scoreboard, raw JSON payloads, and reproduction script: **[`benchmarks/HF-TEMPLATE-AUDIT.md`](benchmarks/HF-TEMPLATE-AUDIT.md)** (`./benchmarks/run_hf_audit.sh`).
 
 ---
 
 ## Install
 
-### Pre-built static binary (macOS & Linux, SHA-256 verified)
+### Homebrew (macOS & Linux)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/SiluPanda/servecheck/main/install.sh | sh
+brew install SiluPanda/tap/servecheck
 ```
 
-Or download tarballs + `checksums.txt` directly from [GitHub Releases](https://github.com/SiluPanda/servecheck/releases).
-
-### Homebrew formula
+### Pre-built static binary (SHA-256 verified, zero API rate limits)
 
 ```bash
-brew install --formula https://raw.githubusercontent.com/SiluPanda/servecheck/main/packaging/homebrew/servecheck.rb
+curl -fsSL https://raw.githubusercontent.com/SiluPanda/servecheck/main/scripts/install.sh | sh
 ```
 
-### `go install` (Go 1.25+, zero CGo)
+### `go install` (Go 1.24+, zero CGo)
 
 ```bash
 CGO_ENABLED=0 go install github.com/SiluPanda/servecheck/cmd/servecheck@latest
 ```
 
-### Build from source
+### GitHub Actions
 
-```bash
-git clone https://github.com/SiluPanda/servecheck.git
-cd servecheck
-make build
-./bin/servecheck version
+```yaml
+- uses: SiluPanda/servecheck@v0.2.0
+  with:
+    mode: hf
+    target: Qwen/Qwen3-32B
+    engine: vllm
 ```
 
 ---
 
-## Usage
-
-### 1. Probe a Live OpenAI-Compatible Server
+## 30-Second Quick Start (Zero GPU)
 
 ```bash
-servecheck <endpoint-url> --model <id> [flags]
+# 1. Instant offline demo (<5ms, embedded broken fixture, zero network):
+servecheck demo
+
+# 2. Audit any HuggingFace repo in <200ms (downloads only ~5-20 KB metadata):
+servecheck hf Qwen/Qwen3-32B
+servecheck hf meta-llama/Llama-3.3-70B-Instruct --revision main   # uses $HF_TOKEN for gated repos
+
+# 3. Export a verified 6/6 PASS prefix-stable Jinja2 override template:
+servecheck hf Qwen/Qwen3-32B --write-fixed-template ./qwen3_fixed.jinja
+
+# 4. Inspect a local .gguf header or tokenizer_config.json offline (never reads tensor weights):
+servecheck gguf ./Qwen3-35B-Q4_K_M.gguf --engine llama-server
+
+# 5. Probe a live OpenAI-compatible server (13 deterministic probes in ~15s):
+servecheck http://localhost:8000/v1 --model Qwen/Qwen3-32B
 ```
 
-Flags:
-- `--model <id>`: Model ID to probe (auto-selected from `/v1/models` if omitted)
-- `--api-key <key>`: Bearer token (falls back to `$OPENAI_API_KEY`)
-- `--engine <engine>`: `auto` (default) | `vllm` | `llama-server` | `sglang` | `ollama` | `mlx`
-- `--timeout <duration>`: Per-probe HTTP timeout (default `20s`)
-- `--format <fmt>`: `table` (default) | `json` | `markdown`
-- `--no-color`: Disable ANSI colors (also respects `NO_COLOR` and non-TTY stdout)
+Browse built-in engine CLI flag fixes with `servecheck recipes --engine vllm --model-family qwen3`.
 
-### 2. Inspect a Local `.gguf` File or `tokenizer_config.json` Offline
+### Supported Servers & Agents
 
-```bash
-servecheck gguf ./Qwen3-35B-Q4_K_M.gguf
-servecheck gguf ./tokenizer_config.json --engine vllm --format markdown
-```
-
-Reads only the GGUF v2/v3 header and metadata KV pairs (never touches multi-GB tensor weights) and executes the embedded Jinja2 chat template in pure Go via `gonja/v2` with HuggingFace helpers (`tojson`, `namespace`, `strftime_now`, `now`, `raise_exception`, string filters).
-
-### 3. Browse Built-In Server Fix Recipes
-
-```bash
-servecheck recipes
-servecheck recipes --engine vllm --model-family qwen3
-servecheck recipes --engine llama-server --format markdown
-```
+| Engine | Auto-Detect | Live Probes | Fix Recipes | Offline `hf`/`gguf` |
+|---|---|---|---|---|
+| `vLLM` | Header (`X-Vllm-Version`) | 13 probes | Yes (`qwen3`, `deepseek`, `llama`, `mistral`, `*`) | Yes |
+| `llama-server` (`llama.cpp`) | Header / `timings` | 13 probes | Yes (`--jinja`, `--reasoning-format`, `--cache-reuse`) | Yes |
+| `SGLang` | Header / server | 13 probes | Yes (`--tool-call-parser`, `--reasoning-parser`, Radix) | Yes |
+| `Ollama` | Header / server | 13 probes | Yes (Modelfile, `OLLAMA_FLASH_ATTENTION`, `num_ctx`) | Yes |
+| `mlx-lm` | Header / server | 13 probes | Yes (`mlx_lm.server --chat-template-file`) | Yes |
 
 ### Exit Codes (CI-Friendly)
 
 | Exit Code | Meaning |
 |---:|---|
-| `0` | All probes/checks passed (or `WARN` only, 0 `FAIL`) |
-| `1` | One or more probes/checks returned `FAIL` |
-| `2` | CLI usage error, file error, HTTP 401/403 auth error, or network connection error |
+| `0` | All checks passed (or `WARN` only, or `demo` completed) |
+| `1` | One or more probes or template doctor checks returned `FAIL` |
+| `2` | CLI usage error, file error, HTTP 401/403 auth/gating error, or network error |
 
 ---
 
-## The 13 Live Conformance Probes
+## What `servecheck` Checks
 
-All probes run deterministically at `temperature=0` with tight `max_tokens`:
+### 6 Offline / HuggingFace Jinja2 Doctor Checks (`demo`, `hf`, `gguf`)
 
-| # | Probe ID | What It Catches | Primary Cause Tag |
-|---:|---|---|---|
-| 1 | `models_endpoint` | `/v1/models` availability, requested model presence, engine/version auto-detection | `UNSUPPORTED` |
-| 2 | `basic_chat` | Completion sanity + streaming TTFT and generation tok/s | `SERVER_PARSER_BUG` |
-| 3 | `single_tool_call` | `finish_reason=="tool_calls"`, valid JSON args, non-empty `tool_call.id`, leaked markup | `SERVER_PARSER_BUG` / `MODEL_FLOOR_FAIL` |
-| 4 | `strict_nested_schema` | 3 deterministic calls against nested required-fields schema (`create_patch`); catches ~8% drops | `SCHEMA_BUG` |
-| 5 | `parallel_tool_calls` | Two parallel calls (Tokyo & Paris) in one turn with distinct non-empty IDs | `SERVER_PARSER_BUG` / `MODEL_FLOOR_FAIL` |
-| 6 | `tool_role_roundtrip` | Multi-turn `user -> assistant(tool_calls) -> tool(tool_call_id)` catching HTTP 400/500 role errors | `SERVER_PARSER_BUG` |
-| 7 | `think_decoy_isolation` | Prose/reasoning discussing `<tool_call>{"name":"delete_all"}</tool_call>` misfiring live tools | `SERVER_PARSER_BUG` |
-| 8 | `tool_swallowed_in_think` | HTTP 200 `finish_reason="stop"` with empty `tool_calls` while tool syntax leaked in `<think>`/`reasoning_content` | `SERVER_PARSER_BUG` |
-| 9 | `reasoning_field_compat` | Wire audit of `.reasoning` vs `.reasoning_content` vs unstripped inline `<think>` in `.content` | `SERVER_PARSER_BUG` |
-| 10 | `stream_tool_delta` | SSE `delta.tool_calls` JSON reassembly, negative `index: -1` (vLLM MTP bug), and `[DONE]` sentinel | `SERVER_PARSER_BUG` |
-| 11 | `stream_angle_bracket` | Tool-enabled SSE echoing `<p>ok</p>` and `<div>hello</div>`; catches `<`/`<p>` swallowing (`vllm#65934`) | `SERVER_PARSER_BUG` |
-| 12 | `json_schema_response_format` | `response_format: {type: "json_schema"}` conformance, markdown-fence leaks, and XGrammar errors | `SCHEMA_BUG` / `UNSUPPORTED` |
-| 13 | `multi_tool_kv_prefix` | Turn 1 (large system prompt + 2 tool calls) -> Turn 2 cache hit via `cached_tokens`, `timings.cache_n`, or eval latency | `KV_CACHE_BREAK` |
-
-## The 6 Offline GGUF / Jinja2 Doctor Checks
-
-| # | Check ID | What It Verifies |
+| # | Check ID | What It Catches |
 |---:|---|---|
-| 1 | `template_present` | `tokenizer.chat_template` is embedded in GGUF / `tokenizer_config.json` |
-| 2 | `template_syntax_parse` | Template compiles cleanly as valid Jinja2 |
-| 3 | `template_tool_render` | Renders tool definitions, multi-tool calls, and `role="tool"` without `raise_exception` or silent drops |
-| 4 | `template_prefix_stability` | Strict byte-for-byte Turn 1 -> Turn 2 prefix stability (catches retroactive `<think>` stripping & tool-arg mutation) |
-| 5 | `template_dynamic_time` | Detects `strftime_now` / `now()` timestamps that invalidate KV caches per second/minute or across midnight |
-| 6 | `template_think_tool_hygiene` | Checks balanced `<think>`/`<tool_call>` tags and detects `<think><think>` double-wrapping |
+| 1 | `template_present` | Missing `chat_template` in GGUF metadata, `tokenizer_config.json`, or `chat_template.jinja` |
+| 2 | `template_syntax_parse` | Invalid Jinja2 syntax (with HuggingFace `{% generation %}`, `tojson`, `namespace`, `strftime_now` parity) |
+| 3 | `template_tool_render` | Templates that crash on `role="tool"` or silently drop top-level `tools` definitions on Turn 0 |
+| 4 | `template_prefix_stability` | Turn 1 -> Turn 2 byte-prefix mutations (retroactive `<think>` stripping, dropped system prompts) |
+| 5 | `template_dynamic_time` | Live `strftime_now()` / `now()` timestamps that invalidate KV caches per request or across midnight |
+| 6 | `template_think_tool_hygiene` | Unbalanced `<think>` / `<tool_call>` tags, `<think><think>` double-wrapping, `last_query_index` risk |
+
+### 13 Live Server Conformance Probes (`servecheck <endpoint-url>`)
+
+All live probes run deterministically at `temperature=0` with tight `max_tokens`:
+
+| # | Probe ID | What It Catches | Cause Tag |
+|---:|---|---|---|
+| 1 | `models_endpoint` | `/v1/models` availability, advertised model presence, engine/version detection | `UNSUPPORTED` |
+| 2 | `basic_chat` | Streaming completion sanity, TTFT, and generation tok/s | `SERVER_PARSER_BUG` |
+| 3 | `single_tool_call` | `finish_reason=="tool_calls"`, valid JSON args, non-empty `tool_call.id`, leaked tags | `SERVER_PARSER_BUG` / `MODEL_FLOOR_FAIL` |
+| 4 | `strict_nested_schema` | 3 deterministic calls against nested required fields (`create_patch`) | `SCHEMA_BUG` |
+| 5 | `parallel_tool_calls` | Two parallel tool calls in one turn with distinct non-empty IDs | `SERVER_PARSER_BUG` / `MODEL_FLOOR_FAIL` |
+| 6 | `tool_role_roundtrip` | Multi-turn `user -> assistant(tool_calls) -> tool(tool_call_id)` HTTP 400/500 errors | `SERVER_PARSER_BUG` |
+| 7 | `think_decoy_isolation` | Decoy `<tool_call>` text in prose/reasoning misfiring as a live tool call | `SERVER_PARSER_BUG` |
+| 8 | `tool_swallowed_in_think` | HTTP 200 `finish_reason="stop"` with empty `tool_calls` while tool syntax leaked in `<think>` | `SERVER_PARSER_BUG` |
+| 9 | `reasoning_field_compat` | `.reasoning` vs `.reasoning_content` wire divergence and unstripped inline `<think>` | `SERVER_PARSER_BUG` |
+| 10 | `stream_tool_delta` | SSE `delta.tool_calls` JSON reassembly, negative `index: -1`, and `[DONE]` sentinel | `SERVER_PARSER_BUG` |
+| 11 | `stream_angle_bracket` | Streaming tool parser swallowing leading `<p>` / `<` tokens ([vllm#65934](https://github.com/vllm-project/vllm/issues/65934)) | `SERVER_PARSER_BUG` |
+| 12 | `json_schema_response_format` | `response_format: {type: "json_schema"}` conformance, markdown fences, XGrammar errors | `SCHEMA_BUG` / `UNSUPPORTED` |
+| 13 | `multi_tool_kv_prefix` | Turn 1 -> Turn 2 KV prefix cache reuse via `cached_tokens`, `timings.cache_n`, or eval latency | `KV_CACHE_BREAK` |
 
 ---
 
-## Architecture
+## Architecture & License
 
 ```text
-cmd/servecheck/     CLI entrypoint, flag parsing, exit codes (0/1/2)
-internal/client/    OpenAI-compatible HTTP + SSE client, engine/version detection, timings/cache telemetry
-internal/probe/     13 deterministic live server probes and root-cause taxonomy
-internal/gguf/      Pure-Go GGUF v2/v3 binary header reader, tokenizer_config.json loader, offline gonja/v2 Jinja2 doctor
-internal/recipes/   Embedded recipes.yaml mapping (engine, model_family, failed_probe) -> exact CLI flags
+cmd/servecheck/     CLI entrypoint (demo, hf, gguf, live probe, recipes, version)
+internal/hf/        Zero-weight HuggingFace Hub metadata fetcher (X-Repo-Commit, HF_TOKEN, chat_template.jinja)
+internal/gguf/      Pure-Go GGUF v2/v3 header reader, offline gonja/v2 Jinja2 doctor, embedded demo & template fixer
+internal/client/    OpenAI-compatible HTTP + SSE client, engine detection, cache telemetry
+internal/probe/     13 deterministic live server conformance probes and root-cause taxonomy
+internal/recipes/   Embedded recipes.yaml mapping (engine, model_family, failed_probe) -> CLI flag fixes
 internal/report/    ANSI terminal table (NO_COLOR-aware), GitHub Markdown, and JSON formatters
 ```
 
----
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+MIT License. See [LICENSE](LICENSE).
