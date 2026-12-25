@@ -1,0 +1,77 @@
+{
+  "version": "0.2.0",
+  "path": "hf://deepseek-ai/DeepSeek-V3.1",
+  "format": "hf:tokenizer_config.json",
+  "model_name": "deepseek-ai/DeepSeek-V3.1",
+  "architecture": "LlamaTokenizerFast",
+  "model_family": "deepseek",
+  "bos_token": "<｜begin▁of▁sentence｜>",
+  "eos_token": "<｜end▁of▁sentence｜>",
+  "repo_id": "deepseek-ai/DeepSeek-V3.1",
+  "revision": "main",
+  "commit_sha": "c0781d039fb7a1ba2abc4add0bdc293e92d2b8db",
+  "source_file": "tokenizer_config.json",
+  "source_url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.1/resolve/main/tokenizer_config.json",
+  "fetched_bytes": 3744,
+  "fetch_ms": 134,
+  "template_bytes": 2925,
+  "elapsed_ms": 139,
+  "results": [
+    {
+      "id": "template_present",
+      "status": "PASS",
+      "summary": "extracted chat_template (2925 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_syntax_parse",
+      "status": "PASS",
+      "summary": "Jinja2 chat_template parsed cleanly",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_tool_render",
+      "status": "FAIL",
+      "cause": "UNSUPPORTED",
+      "summary": "template rendered without error but silently dropped tool definitions",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_prefix_stability",
+      "status": "PASS",
+      "summary": "Turn 1 -> Turn 2 strict byte-prefix stability preserved (inline <think>, reasoning_content, & multi-tool)",
+      "duration_ms": 1
+    },
+    {
+      "id": "template_dynamic_time",
+      "status": "PASS",
+      "summary": "no dynamic date/time injection detected (prompt prefix is time-invariant)",
+      "duration_ms": 1
+    },
+    {
+      "id": "template_think_tool_hygiene",
+      "status": "FAIL",
+      "cause": "SERVER_PARSER_BUG",
+      "summary": "unbalanced <think> tags in rendered prompt (open=1, close=2)",
+      "duration_ms": 0
+    }
+  ],
+  "counts": {
+    "pass": 4,
+    "warn": 0,
+    "fail": 2,
+    "total": 6
+  },
+  "recommended_fixes": [
+    {
+      "recipe_id": "vllm-tool-role-template",
+      "engine": "vllm",
+      "model_family": "*",
+      "flags": "servecheck hf <org/repo> --write-fixed-template ./tool_template.jinja && vllm serve <org/repo> --chat-template ./tool_template.jinja",
+      "note": "Generate a verified tool-capable chat template with --write-fixed-template and pass it to vLLM if the embedded template drops tools or rejects role='tool'.",
+      "matched_probes": [
+        "template_tool_render"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "version": "0.2.0",
+  "path": "hf://Qwen/Qwen3-235B-A22B",
+  "format": "hf:tokenizer_config.json",
+  "model_name": "Qwen/Qwen3-235B-A22B",
+  "architecture": "Qwen2Tokenizer",
+  "model_family": "qwen3",
+  "eos_token": "<|im_end|>",
+  "repo_id": "Qwen/Qwen3-235B-A22B",
+  "revision": "main",
+  "commit_sha": "8efa61729e24bd65b1d152b5ab5409052aa80e65",
+  "source_file": "tokenizer_config.json",
+  "source_url": "https://huggingface.co/Qwen/Qwen3-235B-A22B/resolve/main/tokenizer_config.json",
+  "fetched_bytes": 9732,
+  "fetch_ms": 124,
+  "template_bytes": 4168,
+  "elapsed_ms": 129,
+  "results": [
+    {
+      "id": "template_present",
+      "status": "PASS",
+      "summary": "extracted chat_template (4168 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_syntax_parse",
+      "status": "PASS",
+      "summary": "Jinja2 chat_template parsed cleanly",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_tool_render",
+      "status": "PASS",
+      "summary": "rendered tool definitions + multi-tool calls + role=\"tool\" cleanly (1486 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_prefix_stability",
+      "status": "FAIL",
+      "cause": "KV_CACHE_BREAK",
+      "summary": "Turn 2 mutated Turn 1 prefix at byte 1018 (retroactively stripped Turn 1 <think> block) - busts llama.cpp/vLLM KV cache!",
+      "details": "Turn1: \"<|im_start|>assistant\\\\n<think>\\\\nI should fetch both weather and local time for Tok\" vs Turn2: \"<|im_start|>assistant\\\\n<tool_call>\\\\n{\\\"name\\\": \\\"get_weather\\\", \\\"arguments\\\": {\\\"city\\\":\\\"\"",
+      "duration_ms": 1,
+      "metrics": {
+        "first_diff_byte": 1018,
+        "mode": "inline-<think>",
+        "reason": "retroactively stripped Turn 1 <think> block"
+      }
+    },
+    {
+      "id": "template_dynamic_time",
+      "status": "PASS",
+      "summary": "no dynamic date/time injection detected (prompt prefix is time-invariant)",
+      "duration_ms": 2
+    },
+    {
+      "id": "template_think_tool_hygiene",
+      "status": "WARN",
+      "cause": "KV_CACHE_BREAK",
+      "summary": "template contains last_query_index + </think> logic (risk of retroactive thinking strip on multi-turn)",
+      "duration_ms": 0
+    }
+  ],
+  "counts": {
+    "pass": 4,
+    "warn": 1,
+    "fail": 1,
+    "total": 6
+  },
+  "recommended_fixes": [
+    {
+      "recipe_id": "vllm-kv-prefix-cache",
+      "engine": "vllm",
+      "model_family": "*",
+      "flags": "servecheck hf <org/repo> --write-fixed-template ./prefix_stable.jinja && vllm serve <org/repo> --enable-prefix-caching --chat-template ./prefix_stable.jinja",
+      "note": "Generate a verified prefix-stable template with --write-fixed-template (keeps prior-turn <think> blocks intact and avoids strftime_now) and enable Automatic Prefix Caching (APC).",
+      "matched_probes": [
+        "template_prefix_stability"
+      ]
+    }
+  ]
+}

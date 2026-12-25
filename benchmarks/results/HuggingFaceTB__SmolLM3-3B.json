@@ -1,0 +1,76 @@
+{
+  "version": "0.2.0",
+  "path": "hf://HuggingFaceTB/SmolLM3-3B",
+  "format": "hf:chat_template.jinja",
+  "model_name": "HuggingFaceTB/SmolLM3-3B",
+  "architecture": "PreTrainedTokenizerFast",
+  "model_family": "*",
+  "eos_token": "<|im_end|>",
+  "repo_id": "HuggingFaceTB/SmolLM3-3B",
+  "revision": "main",
+  "commit_sha": "fcdab600285a1a9288ed2b08a38e2499bb9cca79",
+  "source_file": "chat_template.jinja",
+  "source_url": "https://huggingface.co/HuggingFaceTB/SmolLM3-3B/resolve/main/chat_template.jinja",
+  "fetched_bytes": 55959,
+  "fetch_ms": 137,
+  "template_bytes": 5572,
+  "elapsed_ms": 141,
+  "results": [
+    {
+      "id": "template_present",
+      "status": "PASS",
+      "summary": "extracted chat_template (5572 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_syntax_parse",
+      "status": "PASS",
+      "summary": "Jinja2 chat_template parsed cleanly",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_tool_render",
+      "status": "PASS",
+      "summary": "rendered tool definitions + multi-tool calls + role=\"tool\" cleanly (1427 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_prefix_stability",
+      "status": "PASS",
+      "summary": "Turn 1 -> Turn 2 strict byte-prefix stability preserved (inline <think>, reasoning_content, & multi-tool)",
+      "duration_ms": 1
+    },
+    {
+      "id": "template_dynamic_time",
+      "status": "WARN",
+      "cause": "KV_CACHE_BREAK",
+      "summary": "current date injected via strftime_now/now() at byte 78 - invalidates KV cache across midnight",
+      "details": "Turn1: \" June 2025\\\\nToday Date: 21 November 2026\\\\nReasoning Mode: /think\\\\n\\\\n## Custom Instru\" vs Turn2: \" June 2025\\\\nToday Date: 22 November 2026\\\\nReasoning Mode: /think\\\\n\\\\n## Custom Instru\"",
+      "duration_ms": 1
+    },
+    {
+      "id": "template_think_tool_hygiene",
+      "status": "PASS",
+      "summary": "balanced <think> and <tool_call> tags; no double-wrapping",
+      "duration_ms": 0
+    }
+  ],
+  "counts": {
+    "pass": 5,
+    "warn": 1,
+    "fail": 0,
+    "total": 6
+  },
+  "recommended_fixes": [
+    {
+      "recipe_id": "vllm-kv-prefix-cache",
+      "engine": "vllm",
+      "model_family": "*",
+      "flags": "servecheck hf <org/repo> --write-fixed-template ./prefix_stable.jinja && vllm serve <org/repo> --enable-prefix-caching --chat-template ./prefix_stable.jinja",
+      "note": "Generate a verified prefix-stable template with --write-fixed-template (keeps prior-turn <think> blocks intact and avoids strftime_now) and enable Automatic Prefix Caching (APC).",
+      "matched_probes": [
+        "template_dynamic_time"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "version": "0.2.0",
+  "path": "hf://Qwen/QwQ-32B",
+  "format": "hf:tokenizer_config.json",
+  "model_name": "Qwen/QwQ-32B",
+  "architecture": "Qwen2Tokenizer",
+  "model_family": "qwen3",
+  "eos_token": "<|im_end|>",
+  "repo_id": "Qwen/QwQ-32B",
+  "revision": "main",
+  "commit_sha": "976055f8c83f394f35dbd3ab09a285a984907bd0",
+  "source_file": "tokenizer_config.json",
+  "source_url": "https://huggingface.co/Qwen/QwQ-32B/resolve/main/tokenizer_config.json",
+  "fetched_bytes": 8291,
+  "fetch_ms": 117,
+  "template_bytes": 2763,
+  "elapsed_ms": 121,
+  "results": [
+    {
+      "id": "template_present",
+      "status": "PASS",
+      "summary": "extracted chat_template (2763 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_syntax_parse",
+      "status": "PASS",
+      "summary": "Jinja2 chat_template parsed cleanly",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_tool_render",
+      "status": "PASS",
+      "summary": "rendered tool definitions + multi-tool calls + role=\"tool\" cleanly (1423 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_prefix_stability",
+      "status": "PASS",
+      "summary": "Turn 1 -> Turn 2 strict byte-prefix stability preserved (inline <think>, reasoning_content, & multi-tool)",
+      "duration_ms": 1
+    },
+    {
+      "id": "template_dynamic_time",
+      "status": "PASS",
+      "summary": "no dynamic date/time injection detected (prompt prefix is time-invariant)",
+      "duration_ms": 1
+    },
+    {
+      "id": "template_think_tool_hygiene",
+      "status": "PASS",
+      "summary": "balanced <think> and <tool_call> tags; no double-wrapping (auto-opens <think> at generation prompt)",
+      "duration_ms": 0
+    }
+  ],
+  "counts": {
+    "pass": 6,
+    "warn": 0,
+    "fail": 0,
+    "total": 6
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "version": "0.2.0",
+  "path": "hf://allenai/Olmo-3-7B-Instruct",
+  "format": "hf:chat_template.jinja",
+  "model_name": "allenai/Olmo-3-7B-Instruct",
+  "architecture": "GPT2Tokenizer",
+  "model_family": "*",
+  "bos_token": "<|endoftext|>",
+  "eos_token": "<|endoftext|>",
+  "repo_id": "allenai/Olmo-3-7B-Instruct",
+  "revision": "main",
+  "commit_sha": "6e5971d9eba42665f5bd5a0fcf047f299ce1dccc",
+  "source_file": "chat_template.jinja",
+  "source_url": "https://huggingface.co/allenai/Olmo-3-7B-Instruct/resolve/main/chat_template.jinja",
+  "fetched_bytes": 6931,
+  "fetch_ms": 123,
+  "template_bytes": 2613,
+  "elapsed_ms": 129,
+  "results": [
+    {
+      "id": "template_present",
+      "status": "PASS",
+      "summary": "extracted chat_template (2613 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_syntax_parse",
+      "status": "PASS",
+      "summary": "Jinja2 chat_template parsed cleanly",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_tool_render",
+      "status": "PASS",
+      "summary": "rendered tool definitions + multi-tool calls + role=\"tool\" cleanly (1033 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_prefix_stability",
+      "status": "PASS",
+      "summary": "Turn 1 -> Turn 2 strict byte-prefix stability preserved (inline <think>, reasoning_content, & multi-tool)",
+      "duration_ms": 2
+    },
+    {
+      "id": "template_dynamic_time",
+      "status": "PASS",
+      "summary": "no dynamic date/time injection detected (prompt prefix is time-invariant)",
+      "duration_ms": 1
+    },
+    {
+      "id": "template_think_tool_hygiene",
+      "status": "PASS",
+      "summary": "balanced <think> and <tool_call> tags; no double-wrapping",
+      "duration_ms": 0
+    }
+  ],
+  "counts": {
+    "pass": 6,
+    "warn": 0,
+    "fail": 0,
+    "total": 6
+  }
+}

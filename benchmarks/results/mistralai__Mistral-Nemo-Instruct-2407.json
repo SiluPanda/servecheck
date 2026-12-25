@@ -1,0 +1,81 @@
+{
+  "version": "0.2.0",
+  "path": "hf://mistralai/Mistral-Nemo-Instruct-2407",
+  "format": "hf:tokenizer_config.json",
+  "model_name": "mistralai/Mistral-Nemo-Instruct-2407",
+  "architecture": "PreTrainedTokenizerFast",
+  "model_family": "mistral",
+  "bos_token": "<s>",
+  "eos_token": "</s>",
+  "repo_id": "mistralai/Mistral-Nemo-Instruct-2407",
+  "revision": "main",
+  "commit_sha": "04d8a90549d23fc6bd7f642064003592df51e9b3",
+  "source_file": "tokenizer_config.json",
+  "source_url": "https://huggingface.co/mistralai/Mistral-Nemo-Instruct-2407/resolve/main/tokenizer_config.json",
+  "fetched_bytes": 181297,
+  "fetch_ms": 126,
+  "template_bytes": 3945,
+  "elapsed_ms": 128,
+  "results": [
+    {
+      "id": "template_present",
+      "status": "PASS",
+      "summary": "extracted chat_template (3945 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_syntax_parse",
+      "status": "PASS",
+      "summary": "Jinja2 chat_template parsed cleanly",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_tool_render",
+      "status": "PASS",
+      "summary": "rendered tool definitions + multi-tool calls + role=\"tool\" cleanly (1000 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_prefix_stability",
+      "status": "FAIL",
+      "cause": "KV_CACHE_BREAK",
+      "summary": "Turn 1 system/user prefix mutated at byte 543 after appending tool turn - busts KV cache",
+      "details": "Turn1: \"[/AVAILABLE_TOOLS][INST]You are a helpful coding assistant.\\\\n\\\\nCheck both the weat\" vs Turn2: \"[/AVAILABLE_TOOLS][INST]Check both the weather and local time in Tokyo.[/INST][T\"",
+      "duration_ms": 0,
+      "metrics": {
+        "first_diff_byte": 543,
+        "mode": "inline-<think>"
+      }
+    },
+    {
+      "id": "template_dynamic_time",
+      "status": "PASS",
+      "summary": "no dynamic date/time injection detected (prompt prefix is time-invariant)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_think_tool_hygiene",
+      "status": "PASS",
+      "summary": "balanced <think> and <tool_call> tags; no double-wrapping",
+      "duration_ms": 0
+    }
+  ],
+  "counts": {
+    "pass": 5,
+    "warn": 0,
+    "fail": 1,
+    "total": 6
+  },
+  "recommended_fixes": [
+    {
+      "recipe_id": "vllm-kv-prefix-cache",
+      "engine": "vllm",
+      "model_family": "*",
+      "flags": "servecheck hf <org/repo> --write-fixed-template ./prefix_stable.jinja && vllm serve <org/repo> --enable-prefix-caching --chat-template ./prefix_stable.jinja",
+      "note": "Generate a verified prefix-stable template with --write-fixed-template (keeps prior-turn <think> blocks intact and avoids strftime_now) and enable Automatic Prefix Caching (APC).",
+      "matched_probes": [
+        "template_prefix_stability"
+      ]
+    }
+  ]
+}

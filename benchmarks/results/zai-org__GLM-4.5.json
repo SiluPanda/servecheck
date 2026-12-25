@@ -1,0 +1,81 @@
+{
+  "version": "0.2.0",
+  "path": "hf://zai-org/GLM-4.5",
+  "format": "hf:chat_template.jinja",
+  "model_name": "zai-org/GLM-4.5",
+  "architecture": "PreTrainedTokenizer",
+  "model_family": "*",
+  "eos_token": "<|endoftext|>",
+  "repo_id": "zai-org/GLM-4.5",
+  "revision": "main",
+  "commit_sha": "cbb2c7cfb52fa128a9660cb1a7a78e017899e115",
+  "source_file": "chat_template.jinja",
+  "source_url": "https://huggingface.co/zai-org/GLM-4.5/resolve/main/chat_template.jinja",
+  "fetched_bytes": 10549,
+  "fetch_ms": 129,
+  "template_bytes": 3242,
+  "elapsed_ms": 131,
+  "results": [
+    {
+      "id": "template_present",
+      "status": "PASS",
+      "summary": "extracted chat_template (3242 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_syntax_parse",
+      "status": "PASS",
+      "summary": "Jinja2 chat_template parsed cleanly",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_tool_render",
+      "status": "PASS",
+      "summary": "rendered tool definitions + multi-tool calls + role=\"tool\" cleanly (1555 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_prefix_stability",
+      "status": "FAIL",
+      "cause": "KV_CACHE_BREAK",
+      "summary": "Turn 2 mutated Turn 1 prefix at byte 1071 (retroactively stripped Turn 1 <think> block) - busts llama.cpp/vLLM KV cache!",
+      "details": "Turn1: \"yo.<|assistant|>\\\\n<think>I should fetch both weather and local time for Tokyo.</t\" vs Turn2: \"yo.<|assistant|>\\\\n<think></think>\\\\n<tool_call>get_weather\\\\n<arg_key>city</arg_key>\\\\n\"",
+      "duration_ms": 0,
+      "metrics": {
+        "first_diff_byte": 1071,
+        "mode": "inline-<think>",
+        "reason": "retroactively stripped Turn 1 <think> block"
+      }
+    },
+    {
+      "id": "template_dynamic_time",
+      "status": "PASS",
+      "summary": "no dynamic date/time injection detected (prompt prefix is time-invariant)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_think_tool_hygiene",
+      "status": "PASS",
+      "summary": "balanced <think> and <tool_call> tags; no double-wrapping",
+      "duration_ms": 0
+    }
+  ],
+  "counts": {
+    "pass": 5,
+    "warn": 0,
+    "fail": 1,
+    "total": 6
+  },
+  "recommended_fixes": [
+    {
+      "recipe_id": "vllm-kv-prefix-cache",
+      "engine": "vllm",
+      "model_family": "*",
+      "flags": "servecheck hf <org/repo> --write-fixed-template ./prefix_stable.jinja && vllm serve <org/repo> --enable-prefix-caching --chat-template ./prefix_stable.jinja",
+      "note": "Generate a verified prefix-stable template with --write-fixed-template (keeps prior-turn <think> blocks intact and avoids strftime_now) and enable Automatic Prefix Caching (APC).",
+      "matched_probes": [
+        "template_prefix_stability"
+      ]
+    }
+  ]
+}

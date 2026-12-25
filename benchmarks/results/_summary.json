@@ -1,0 +1,17 @@
+{
+  "audit_date": "2026-12-25",
+  "servecheck_version": "0.2.0",
+  "models_audited": 25,
+  "full_pass": 6,
+  "warn_only": 2,
+  "any_fail": 17,
+  "kv_prefix_fail": 7,
+  "tool_drop_fail": 10,
+  "dynamic_time_warn_or_fail": 2,
+  "hygiene_fail": 1,
+  "hygiene_warn": 4,
+  "total_fetched_bytes": 466821,
+  "median_model_ms": 131,
+  "max_model_ms": 205,
+  "total_wall_ms": 3752
+}

@@ -1,0 +1,63 @@
+{
+  "version": "0.2.0",
+  "path": "hf://moonshotai/Kimi-K2-Instruct",
+  "format": "hf:chat_template.jinja",
+  "model_name": "moonshotai/Kimi-K2-Instruct",
+  "architecture": "TikTokenTokenizer",
+  "model_family": "*",
+  "bos_token": "[BOS]",
+  "eos_token": "[EOS]",
+  "repo_id": "moonshotai/Kimi-K2-Instruct",
+  "revision": "main",
+  "commit_sha": "fd1984e2b7a3350dbf7305fe73a4ede25c14de50",
+  "source_file": "chat_template.jinja",
+  "source_url": "https://huggingface.co/moonshotai/Kimi-K2-Instruct/resolve/main/chat_template.jinja",
+  "fetched_bytes": 5716,
+  "fetch_ms": 125,
+  "template_bytes": 2021,
+  "elapsed_ms": 131,
+  "results": [
+    {
+      "id": "template_present",
+      "status": "PASS",
+      "summary": "extracted chat_template (2021 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_syntax_parse",
+      "status": "PASS",
+      "summary": "Jinja2 chat_template parsed cleanly",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_tool_render",
+      "status": "PASS",
+      "summary": "rendered tool definitions + multi-tool calls + role=\"tool\" cleanly (1330 bytes)",
+      "duration_ms": 0
+    },
+    {
+      "id": "template_prefix_stability",
+      "status": "PASS",
+      "summary": "Turn 1 -> Turn 2 strict byte-prefix stability preserved (inline <think>, reasoning_content, & multi-tool)",
+      "duration_ms": 2
+    },
+    {
+      "id": "template_dynamic_time",
+      "status": "PASS",
+      "summary": "no dynamic date/time injection detected (prompt prefix is time-invariant)",
+      "duration_ms": 1
+    },
+    {
+      "id": "template_think_tool_hygiene",
+      "status": "PASS",
+      "summary": "balanced <think> and <tool_call> tags; no double-wrapping",
+      "duration_ms": 0
+    }
+  ],
+  "counts": {
+    "pass": 6,
+    "warn": 0,
+    "fail": 0,
+    "total": 6
+  }
+}
