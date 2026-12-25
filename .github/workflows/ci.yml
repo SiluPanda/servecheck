@@ -30,4 +30,5 @@ jobs:
           CGO_ENABLED=0 GOOS=linux  GOARCH=arm64 go build -trimpath -o /tmp/servecheck-linux-arm64 ./cmd/servecheck
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o /tmp/servecheck-darwin-arm64 ./cmd/servecheck
           /tmp/servecheck-linux-amd64 version
+          /tmp/servecheck-linux-amd64 demo --no-color > /dev/null
           /tmp/servecheck-linux-amd64 recipes --engine vllm > /dev/null

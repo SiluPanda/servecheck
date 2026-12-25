@@ -1,5 +1,7 @@
+# Canonical Homebrew formula synced to SiluPanda/homebrew-tap on release publication.
+# Install via: brew install SiluPanda/tap/servecheck
 class Servecheck < Formula
-  desc "15-second conformance probe and offline GGUF/Jinja2 doctor for local LLM servers"
+  desc "Zero-GPU HuggingFace/GGUF chat-template doctor and 15-second local LLM server conformance probe"
   homepage "https://github.com/SiluPanda/servecheck"
   version "0.1.0"
   license "MIT"

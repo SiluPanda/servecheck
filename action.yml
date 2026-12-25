@@ -1,0 +1,174 @@
+name: "servecheck"
+description: "Audit HuggingFace/GGUF chat templates and local OpenAI-compatible LLM servers for tool-calling and KV-cache bugs"
+author: "SiluPanda"
+
+branding:
+  icon: "check-circle"
+  color: "blue"
+
+inputs:
+  mode:
+    description: "Execution mode: hf | gguf | probe | demo"
+    required: false
+    default: "hf"
+  target:
+    description: "Target for mode: HuggingFace <org/repo> (hf), local file path (gguf), or endpoint URL (probe)"
+    required: false
+    default: ""
+  model:
+    description: "Model ID for live server probe mode"
+    required: false
+    default: ""
+  revision:
+    description: "HuggingFace branch, tag, or commit SHA (hf mode only)"
+    required: false
+    default: "main"
+  engine:
+    description: "Target engine for fix recipes: auto|vllm|llama-server|sglang|ollama|mlx"
+    required: false
+    default: "vllm"
+  format:
+    description: "Output format: table|json|markdown"
+    required: false
+    default: "table"
+  version:
+    description: "servecheck release tag to install (e.g. v0.2.0 or latest)"
+    required: false
+    default: "latest"
+  args:
+    description: "Optional extra CLI arguments passed to servecheck"
+    required: false
+    default: ""
+  fail-on-error:
+    description: "Fail the workflow step when servecheck detects failing checks"
+    required: false
+    default: "true"
+
+outputs:
+  exit-code:
+    description: "Exit code returned by servecheck"
+    value: ${{ steps.run.outputs.exit-code }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install servecheck
+      shell: bash
+      env:
+        SC_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        REPO="SiluPanda/servecheck"
+        OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+        ARCH="$(uname -m)"
+        case "$ARCH" in
+          x86_64|amd64) ARCH="amd64" ;;
+          arm64|aarch64) ARCH="arm64" ;;
+          *) echo "::error::Unsupported architecture: $ARCH"; exit 1 ;;
+        esac
+
+        if [ "$SC_VERSION" = "latest" ] || [ -z "$SC_VERSION" ]; then
+          BASE_URL="https://github.com/${REPO}/releases/latest/download"
+        else
+          case "$SC_VERSION" in
+            v*) TAG="$SC_VERSION" ;;
+            *) TAG="v$SC_VERSION" ;;
+          esac
+          BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+        fi
+
+        TMP_DIR="$(mktemp -d)"
+        trap 'rm -rf "$TMP_DIR"' EXIT
+
+        curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMP_DIR}/checksums.txt"
+        ARCHIVE="$(awk -v pat="_${OS}_${ARCH}\\.tar\\.gz$" '{ sub(/^\*/, "", $2); if ($2 ~ pat) { print $2; exit } }' "${TMP_DIR}/checksums.txt")"
+        if [ -z "$ARCHIVE" ]; then
+          echo "::error::No release archive for ${OS}/${ARCH} in ${BASE_URL}/checksums.txt"
+          exit 1
+        fi
+        EXPECTED="$(awk -v f="$ARCHIVE" '{ sub(/^\*/, "", $2); if ($2 == f) { print $1; exit } }' "${TMP_DIR}/checksums.txt")"
+
+        curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
+        if command -v sha256sum >/dev/null 2>&1; then
+          ACTUAL="$(sha256sum "${TMP_DIR}/${ARCHIVE}" | awk '{print $1}')"
+        else
+          ACTUAL="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE}" | awk '{print $1}')"
+        fi
+
+        if [ "$ACTUAL" != "$EXPECTED" ]; then
+          echo "::error::SHA-256 mismatch for ${ARCHIVE} (expected ${EXPECTED}, got ${ACTUAL})"
+          exit 1
+        fi
+
+        BIN_DIR="${RUNNER_TEMP}/servecheck-bin"
+        mkdir -p "$BIN_DIR"
+        tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}"
+        install -m 0755 "${TMP_DIR}/servecheck" "${BIN_DIR}/servecheck"
+        echo "${BIN_DIR}" >> "$GITHUB_PATH"
+        "${BIN_DIR}/servecheck" version
+
+    - name: Run servecheck
+      id: run
+      shell: bash
+      env:
+        SC_MODE: ${{ inputs.mode }}
+        SC_TARGET: ${{ inputs.target }}
+        SC_MODEL: ${{ inputs.model }}
+        SC_REVISION: ${{ inputs.revision }}
+        SC_ENGINE: ${{ inputs.engine }}
+        SC_FORMAT: ${{ inputs.format }}
+        SC_ARGS: ${{ inputs.args }}
+        SC_FAIL: ${{ inputs.fail-on-error }}
+      run: |
+        set -uo pipefail
+        CMD=(servecheck)
+        case "$SC_MODE" in
+          hf)
+            if [ -z "$SC_TARGET" ]; then
+              echo "::error::inputs.target (<org/repo>) is required when mode=hf"
+              exit 2
+            fi
+            CMD+=(hf "$SC_TARGET" --revision "$SC_REVISION" --engine "$SC_ENGINE" --format "$SC_FORMAT")
+            ;;
+          gguf)
+            if [ -z "$SC_TARGET" ]; then
+              echo "::error::inputs.target (path to .gguf or tokenizer_config.json) is required when mode=gguf"
+              exit 2
+            fi
+            CMD+=(gguf "$SC_TARGET" --engine "$SC_ENGINE" --format "$SC_FORMAT")
+            ;;
+          probe)
+            if [ -z "$SC_TARGET" ]; then
+              echo "::error::inputs.target (OpenAI-compatible endpoint URL) is required when mode=probe"
+              exit 2
+            fi
+            CMD+=("$SC_TARGET" --engine "$SC_ENGINE" --format "$SC_FORMAT")
+            if [ -n "$SC_MODEL" ]; then
+              CMD+=(--model "$SC_MODEL")
+            fi
+            ;;
+          demo)
+            CMD+=(demo --engine "$SC_ENGINE" --format "$SC_FORMAT")
+            ;;
+          *)
+            echo "::error::Invalid mode '${SC_MODE}' (expected hf|gguf|probe|demo)"
+            exit 2
+            ;;
+        esac
+
+        if [ -n "$SC_ARGS" ]; then
+          # shellcheck disable=SC2206
+          EXTRA=($SC_ARGS)
+          CMD+=("${EXTRA[@]}")
+        fi
+
+        echo "Running: ${CMD[*]}"
+        set +e
+        "${CMD[@]}"
+        RC=$?
+        set -e
+
+        echo "exit-code=${RC}" >> "$GITHUB_OUTPUT"
+        if [ "$SC_FAIL" = "true" ] && [ "$RC" -ne 0 ]; then
+          exit "$RC"
+        fi
