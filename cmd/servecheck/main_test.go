@@ -212,4 +212,79 @@ func TestCLISubcommandsAndExitCodes(t *testing.T) {
 			t.Fatalf("expected exit 2 on invalid engine, got %d", code)
 		}
 	})
+
+	t.Run("demo_table_json_and_write_fixed_template", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"demo", "--no-color"}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("expected exit 0 from demo, got %d (err=%s)", code, errBuf.String())
+		}
+		text := out.String()
+		if strings.Contains(text, "\u2014") {
+			t.Errorf("em dash found in demo output")
+		}
+		for _, want := range []string{"template_tool_render", "dropped tool definitions", "template_prefix_stability", "KV_CACHE_BREAK"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("demo output missing %q:\n%s", want, text)
+			}
+		}
+
+		// JSON mode must emit pure valid JSON on stdout.
+		out.Reset()
+		errBuf.Reset()
+		fixedPath := filepath.Join(t.TempDir(), "fixed.jinja")
+		code = run([]string{"demo", "--format", "json", "--write-fixed-template", fixedPath}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("demo --format json exit=%d err=%s", code, errBuf.String())
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatalf("demo JSON invalid: %v\n%s", err, out.String())
+		}
+		if _, err := os.Stat(fixedPath); err != nil {
+			t.Fatalf("expected fixed template at %s: %v", fixedPath, err)
+		}
+	})
+
+	t.Run("hf_subcommand_against_mock_hub", func(t *testing.T) {
+		goodTmpl := `{% for t in tools %}{{ t | tojson }}{% endfor %}{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}{% if m.tool_calls %}{% for tc in m.tool_calls %}<tool_call>{{ tc.function | tojson }}</tool_call>{% endfor %}{% endif %}<|im_end|>\n{% endfor %}{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}`
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Repo-Commit", "abcdef1234567890abcdef1234567890abcdef12")
+			if r.URL.Path == "/acme/good/resolve/main/tokenizer_config.json" {
+				_, _ = w.Write([]byte(`{"model_type":"qwen3","chat_template":` + fmt.Sprintf("%q", goodTmpl) + `}`))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
+
+		var out, errBuf bytes.Buffer
+		code := run([]string{"hf", "acme/good", "--base-url", srv.URL, "--no-color"}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("expected exit 0 for healthy hf mock, got %d\nout:\n%s\nerr:\n%s", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(out.String(), "commit=abcdef123456") || !strings.Contains(out.String(), "6 PASS") {
+			t.Errorf("unexpected hf output:\n%s", out.String())
+		}
+		if strings.Contains(out.String(), "\u2014") {
+			t.Errorf("em dash found in hf output")
+		}
+
+		out.Reset()
+		errBuf.Reset()
+		code = run([]string{"hf", "acme/missing", "--base-url", srv.URL}, &out, &errBuf)
+		if code != 2 {
+			t.Fatalf("expected exit 2 on 404 hf repo, got %d", code)
+		}
+	})
+
+	t.Run("help_has_no_em_dashes", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"--help"}, &out, &errBuf); code != 0 {
+			t.Fatalf("--help exit=%d", code)
+		}
+		if strings.Contains(out.String(), "\u2014") {
+			t.Errorf("em dash found in --help output")
+		}
+	})
 }

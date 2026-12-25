@@ -18,7 +18,7 @@ import (
 
 type mockServerFaults struct {
 	engineHeader         string // e.g. "vllm", "llama-server"
-	schemaDropOnCall2    bool   // simulates vLLM ~8% nested schema drop
+	schemaDropOnCall2    bool   // simulates nested required field drop on call 2
 	decoyMisfire         bool   // <tool_call> in decoy prompt triggers live delete_all call
 	swallowToolInThink   bool   // HTTP 200 finish_reason=stop with raw <tool_call> in reasoning_content
 	swallowToolInInline  bool   // raw <tool_call> inside inline <think> in content
@@ -26,7 +26,7 @@ type mockServerFaults struct {
 	inlineThinkLeak      bool   // emits <think>...</think> in .content with no reasoning fields
 	streamNegToolIndex   bool   // vLLM MTP tool_index: -1
 	streamMissingDone    bool   // SSE ends without data: [DONE]
-	streamSwallowAngle   bool   // vllm#65934 swallows leading <p>
+	streamSwallowAngle   bool   // swallows leading <p> tag (https://github.com/vllm-project/vllm/issues/65934)
 	toolRoleHTTP400      bool   // rejects multi-turn role="tool" with HTTP 400
 	duplicateParallelIDs bool   // emits duplicate tool_call.id across parallel calls
 	xgrammarJSONError    bool   // rejects json_schema with XGrammar 400 error

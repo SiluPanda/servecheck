@@ -1,6 +1,6 @@
 module github.com/SiluPanda/servecheck
 
-go 1.25.0
+go 1.24.4
 
 require (
 	github.com/nikolalohinski/gonja/v2 v2.9.1

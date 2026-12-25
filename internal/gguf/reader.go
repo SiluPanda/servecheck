@@ -55,6 +55,13 @@ type Metadata struct {
 	EOSToken        string            `json:"eos_token,omitempty"`
 	BOSTokenID      *uint64           `json:"bos_token_id,omitempty"`
 	EOSTokenID      *uint64           `json:"eos_token_id,omitempty"`
+	RepoID          string            `json:"repo_id,omitempty"`
+	Revision        string            `json:"revision,omitempty"`
+	CommitSHA       string            `json:"commit_sha,omitempty"`
+	SourceFile      string            `json:"source_file,omitempty"`
+	SourceURL       string            `json:"source_url,omitempty"`
+	FetchedBytes    int               `json:"fetched_bytes,omitempty"`
+	FetchMs         int64             `json:"fetch_ms,omitempty"`
 	KV              map[string]any    `json:"-"`
 }
 

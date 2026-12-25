@@ -171,7 +171,7 @@ func FormatRecipes(w io.Writer, list []recipes.Recipe, opts Options) error {
 func writeServerTable(w io.Writer, res *probe.RunResult, fixes []recipes.Fix, opts Options) error {
 	ver := opts.Version
 	if ver == "" {
-		ver = "0.1.0"
+		ver = "0.2.0"
 	}
 	fmt.Fprintf(w, "%s %s (%s)\n",
 		opts.style(ansiBold, "servecheck v"+ver),
@@ -203,21 +203,41 @@ func writeServerTable(w io.Writer, res *probe.RunResult, fixes []recipes.Fix, op
 func writeGGUFTable(w io.Writer, rep *gguf.DoctorReport, fixes []recipes.Fix, opts Options) error {
 	ver := opts.Version
 	if ver == "" {
-		ver = "0.1.0"
+		ver = "0.2.0"
 	}
+	cmdLabel := "servecheck gguf v" + ver
 	target := rep.Path
-	if target == "" {
+	if rep.RepoID != "" {
+		cmdLabel = "servecheck hf v" + ver
+		target = rep.RepoID
+	} else if rep.Format == "demo-fixture" {
+		cmdLabel = "servecheck demo v" + ver
+		target = rep.ModelName
+	} else if target == "" {
 		target = rep.ModelName
 	}
 	fmt.Fprintf(w, "%s %s (%s)\n",
-		opts.style(ansiBold, "servecheck gguf v"+ver),
+		opts.style(ansiBold, cmdLabel),
 		opts.style(ansiCyan, target),
 		rep.Format,
 	)
 
 	metaBits := []string{}
-	if rep.ModelName != "" {
+	if rep.ModelName != "" && rep.ModelName != target {
 		metaBits = append(metaBits, "model="+rep.ModelName)
+	}
+	if rep.CommitSHA != "" {
+		shortSHA := rep.CommitSHA
+		if len(shortSHA) > 12 {
+			shortSHA = shortSHA[:12]
+		}
+		metaBits = append(metaBits, "commit="+shortSHA)
+	}
+	if rep.SourceFile != "" && rep.RepoID != "" {
+		metaBits = append(metaBits, "source="+rep.SourceFile)
+	}
+	if rep.FetchedBytes > 0 {
+		metaBits = append(metaBits, fmt.Sprintf("fetched=%.1fKB", float64(rep.FetchedBytes)/1024.0))
 	}
 	if rep.Architecture != "" {
 		metaBits = append(metaBits, "arch="+rep.Architecture)
@@ -239,6 +259,15 @@ func writeGGUFTable(w io.Writer, rep *gguf.DoctorReport, fixes []recipes.Fix, op
 
 	writeProbeTableRows(w, rep.Results, opts)
 	writeFixesTable(w, fixes, "", rep.ModelFamily, opts)
+
+	if rep.Format == "demo-fixture" {
+		fmt.Fprintf(w, "\nSummary: %s, %s, %s (demo fixture, exit 0)\n",
+			opts.style(ansiGreen+ansiBold, fmt.Sprintf("%d PASS", rep.Counts.Pass)),
+			opts.style(ansiYellow+ansiBold, fmt.Sprintf("%d WARN", rep.Counts.Warn)),
+			opts.style(ansiRed+ansiBold, fmt.Sprintf("%d FAIL", rep.Counts.Fail)),
+		)
+		return nil
+	}
 
 	fmt.Fprintf(w, "\nSummary: %s, %s, %s (exit %d)\n",
 		opts.style(ansiGreen+ansiBold, fmt.Sprintf("%d PASS", rep.Counts.Pass)),
@@ -321,7 +350,7 @@ func writeFixesTable(w io.Writer, fixes []recipes.Fix, detectedEngine, modelFami
 }
 
 func writeServerMarkdown(w io.Writer, res *probe.RunResult, fixes []recipes.Fix, opts Options) error {
-	fmt.Fprintf(w, "## servecheck Report — `%s`\n\n", res.Model)
+	fmt.Fprintf(w, "## servecheck Report - `%s`\n\n", res.Model)
 	fmt.Fprintf(w, "- **Endpoint:** `%s`\n", res.Endpoint)
 	fmt.Fprintf(w, "- **Detected engine:** %s\n", res.Engine.Display())
 	fmt.Fprintf(w, "- **Elapsed:** %.2fs\n", float64(res.ElapsedMs)/1000.0)
@@ -335,11 +364,24 @@ func writeServerMarkdown(w io.Writer, res *probe.RunResult, fixes []recipes.Fix,
 
 func writeGGUFMarkdown(w io.Writer, rep *gguf.DoctorReport, fixes []recipes.Fix, opts Options) error {
 	target := rep.Path
-	if target == "" {
+	heading := "servecheck GGUF / Jinja2 Doctor"
+	if rep.RepoID != "" {
+		target = rep.RepoID
+		heading = "servecheck HuggingFace Template Doctor"
+	} else if rep.Format == "demo-fixture" {
+		target = rep.ModelName
+		heading = "servecheck Demo Doctor"
+	} else if target == "" {
 		target = rep.ModelName
 	}
-	fmt.Fprintf(w, "## servecheck GGUF / Jinja2 Doctor — `%s`\n\n", target)
+	fmt.Fprintf(w, "## %s - `%s`\n\n", heading, target)
 	fmt.Fprintf(w, "- **Format:** `%s`\n", rep.Format)
+	if rep.CommitSHA != "" {
+		fmt.Fprintf(w, "- **Commit:** `%s`\n", rep.CommitSHA)
+	}
+	if rep.SourceFile != "" && rep.RepoID != "" {
+		fmt.Fprintf(w, "- **Source:** `%s` (%.1f KB fetched)\n", rep.SourceFile, float64(rep.FetchedBytes)/1024.0)
+	}
 	if rep.Architecture != "" {
 		fmt.Fprintf(w, "- **Architecture:** `%s`\n", rep.Architecture)
 	}
@@ -365,7 +407,7 @@ func writeProbeMarkdownTable(w io.Writer, results []probe.ProbeResult) {
 		}
 		summary := r.Summary
 		if r.Details != "" && r.Status != probe.StatusPass {
-			summary += " — " + r.Details
+			summary += " - " + r.Details
 		}
 		fmt.Fprintf(w, "| **%s** | `%s` | %s | %s | %dms |\n",
 			r.Status, r.ID, cause, escapeMD(summary), r.DurationMs)
@@ -380,7 +422,7 @@ func writeFixesMarkdown(w io.Writer, fixes []recipes.Fix) {
 	fmt.Fprintln(w, "### Recommended Server CLI Fixes")
 	fmt.Fprintln(w)
 	for _, f := range fixes {
-		fmt.Fprintf(w, "**%s** (`%s` — fixes %s):\n",
+		fmt.Fprintf(w, "**%s** (`%s`, fixes %s):\n",
 			probe.DisplayEngineName(f.Engine), f.RecipeID, strings.Join(f.MatchedProbes, ", "))
 		fmt.Fprintln(w, "```bash")
 		fmt.Fprintln(w, f.Flags)

@@ -1341,7 +1341,7 @@ func (r *Runner) probeStreamToolDelta(ctx context.Context, model string, eng *En
 			ID:         "stream_tool_delta",
 			Status:     StatusFail,
 			Cause:      CauseServerParser,
-			Summary:    fmt.Sprintf("delta.tool_calls emitted negative index (%d) — vLLM MTP tool_index bug", negIndexVal),
+			Summary:    fmt.Sprintf("delta.tool_calls emitted negative index (%d) - vLLM MTP tool_index bug", negIndexVal),
 			DurationMs: dur,
 		}
 	}
@@ -1444,7 +1444,8 @@ func (r *Runner) probeStreamAngleBracket(ctx context.Context, model string, eng 
 				Content: "Do NOT call any tools. Reply with these two exact HTML snippets on one line and nothing else: <p>ok</p> <div>hello</div>",
 			},
 		},
-		// Attach a tool definition so the server's streaming tool-call parser is active (triggers vllm#65934).
+		// Attach a tool definition so the server's streaming tool-call parser is active
+		// (see https://github.com/vllm-project/vllm/issues/65934).
 		Tools:       []client.Tool{weatherTool()},
 		ToolChoice:  "auto",
 		Temperature: zeroTemp(),
@@ -1836,7 +1837,7 @@ func (r *Runner) probeMultiToolKVPrefix(ctx context.Context, model string, eng *
 				ID:         "multi_tool_kv_prefix",
 				Status:     StatusFail,
 				Cause:      CauseKVCacheBreak,
-				Summary:    fmt.Sprintf("Turn 2 prompt eval (%.0fms) matched Turn 1 (%.0fms, ratio %.2fx) — full prefix re-evaluation", t2EvalMs, t1EvalMs, ratio),
+				Summary:    fmt.Sprintf("Turn 2 prompt eval (%.0fms) matched Turn 1 (%.0fms, ratio %.2fx) - full prefix re-evaluation", t2EvalMs, t1EvalMs, ratio),
 				DurationMs: dur,
 				Metrics:    metrics,
 			}

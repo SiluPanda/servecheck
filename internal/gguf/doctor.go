@@ -16,6 +16,9 @@ import (
 	"github.com/nikolalohinski/gonja/v2/config"
 	"github.com/nikolalohinski/gonja/v2/exec"
 	"github.com/nikolalohinski/gonja/v2/loaders"
+	"github.com/nikolalohinski/gonja/v2/nodes"
+	"github.com/nikolalohinski/gonja/v2/parser"
+	"github.com/nikolalohinski/gonja/v2/tokens"
 
 	"github.com/SiluPanda/servecheck/internal/probe"
 	"github.com/SiluPanda/servecheck/internal/recipes"
@@ -37,6 +40,13 @@ type DoctorReport struct {
 	KVCount      uint64              `json:"metadata_kv_count,omitempty"`
 	BOSToken     string              `json:"bos_token,omitempty"`
 	EOSToken     string              `json:"eos_token,omitempty"`
+	RepoID       string              `json:"repo_id,omitempty"`
+	Revision     string              `json:"revision,omitempty"`
+	CommitSHA    string              `json:"commit_sha,omitempty"`
+	SourceFile   string              `json:"source_file,omitempty"`
+	SourceURL    string              `json:"source_url,omitempty"`
+	FetchedBytes int                 `json:"fetched_bytes,omitempty"`
+	FetchMs      int64               `json:"fetch_ms,omitempty"`
 	TemplateLen  int                 `json:"template_bytes"`
 	ElapsedMs    int64               `json:"elapsed_ms"`
 	Results      []probe.ProbeResult `json:"results"`
@@ -76,6 +86,13 @@ func AnalyzeMetadata(meta *Metadata) *DoctorReport {
 		KVCount:      meta.MetadataKVCount,
 		BOSToken:     meta.BOSToken,
 		EOSToken:     meta.EOSToken,
+		RepoID:       meta.RepoID,
+		Revision:     meta.Revision,
+		CommitSHA:    meta.CommitSHA,
+		SourceFile:   meta.SourceFile,
+		SourceURL:    meta.SourceURL,
+		FetchedBytes: meta.FetchedBytes,
+		FetchMs:      meta.FetchMs,
 		TemplateLen:  len(meta.ChatTemplate),
 	}
 
@@ -108,7 +125,7 @@ func AnalyzeMetadata(meta *Metadata) *DoctorReport {
 			Status:     probe.StatusFail,
 			Cause:      probe.CauseServerParser,
 			Summary:    "Jinja2 syntax parse failed",
-			Details:    err.Error(),
+			Details:    summarizeTemplateError(err),
 			DurationMs: time.Since(tParseStart).Milliseconds(),
 		})
 		rep.Counts = probe.CountResults(rep.Results)
@@ -158,11 +175,12 @@ func compileHFTemplate(src string, clock time.Time) (*exec.Template, *templateOb
 
 	filters := exec.NewFilterSet(map[string]exec.FilterFunction{})
 	filters.Update(builtins.Filters)
-	_ = filters.Replace("tojson", hfFilterToJSON)
-	_ = filters.Register("items", hfFilterItems)
-	_ = filters.Register("strip", hfFilterStrip)
-	_ = filters.Register("lstrip", hfFilterLStrip)
-	_ = filters.Register("rstrip", hfFilterRStrip)
+	setFilter(filters, "tojson", hfFilterToJSON)
+	setFilter(filters, "items", hfFilterItems)
+	setFilter(filters, "list", hfFilterList)
+	setFilter(filters, "strip", hfFilterStrip)
+	setFilter(filters, "lstrip", hfFilterLStrip)
+	setFilter(filters, "rstrip", hfFilterRStrip)
 
 	ctx := builtins.GlobalFunctions.Inherit()
 	ctx.Update(builtins.GlobalVariables)
@@ -206,12 +224,19 @@ func compileHFTemplate(src string, clock time.Time) (*exec.Template, *templateOb
 		}, nil
 	})
 
+	controlStructures := exec.NewControlStructureSet(map[string]parser.ControlStructureParser{})
+	controlStructures.Update(builtins.ControlStructures)
+	_ = controlStructures.Register("generation", hfGenerationParser)
+
+	methods := builtins.Methods
+	methods.Str = hfStrMethods
+
 	env := &exec.Environment{
 		Context:           ctx,
 		Filters:           filters,
 		Tests:             builtins.Tests,
-		ControlStructures: builtins.ControlStructures,
-		Methods:           builtins.Methods,
+		ControlStructures: controlStructures,
+		Methods:           methods,
 	}
 
 	loader, err := loaders.NewMemoryLoader(map[string]string{
@@ -372,12 +397,27 @@ func checkToolRender(tmpl *exec.Template, bos, eos string) (probe.ProbeResult, s
 			Status:     probe.StatusFail,
 			Cause:      probe.CauseServerParser,
 			Summary:    "template failed to render tools + role=\"tool\" conversation",
-			Details:    err.Error(),
+			Details:    summarizeTemplateError(err),
 			DurationMs: dur,
 		}, ""
 	}
 
-	hasToolDef := strings.Contains(rendered, "get_weather") && strings.Contains(rendered, "get_time")
+	// Render Turn 0 ([system, user] + tools, before any assistant tool_calls exist)
+	// so we catch templates that render message.tool_calls but silently ignore the tools list.
+	turn0Rendered, err0 := renderTemplate(tmpl, msgs[:2], tools, bos, eos, true)
+	dur = time.Since(start).Milliseconds()
+	if err0 != nil {
+		return probe.ProbeResult{
+			ID:         "template_tool_render",
+			Status:     probe.StatusFail,
+			Cause:      probe.CauseServerParser,
+			Summary:    "template failed to render initial Turn 0 prompt with tool definitions",
+			Details:    summarizeTemplateError(err0),
+			DurationMs: dur,
+		}, rendered
+	}
+
+	hasToolDef := strings.Contains(turn0Rendered, "get_weather") && strings.Contains(turn0Rendered, "get_time")
 	hasToolResp := strings.Contains(rendered, "sunny") && strings.Contains(rendered, "14:30")
 	if !hasToolDef {
 		return probe.ProbeResult{
@@ -456,14 +496,16 @@ func checkPrefixStability(tmplSrc, bos, eos string) probe.ProbeResult {
 		}
 
 		// Verify Step A prefix: [system, user1] must remain a strict prefix once assistant+tools are appended.
-		if !strings.HasPrefix(rTurn1WithGen, rBaseNoGen) {
-			idx := firstDiffIndex(rBaseNoGen, rTurn1WithGen)
+		// Some templates append eos_token only when add_generation_prompt=false (e.g. {% else %}{{ eos_token }}{% endif %}).
+		basePrefix := trimTrainingEOS(rBaseNoGen, rTurn1WithGen, eos)
+		if !strings.HasPrefix(rTurn1WithGen, basePrefix) {
+			idx := firstDiffIndex(basePrefix, rTurn1WithGen)
 			return probe.ProbeResult{
 				ID:         "template_prefix_stability",
 				Status:     probe.StatusFail,
 				Cause:      probe.CauseKVCacheBreak,
-				Summary:    fmt.Sprintf("Turn 1 system/user prefix mutated at byte %d after appending tool turn — busts KV cache", idx),
-				Details:    formatDiffContext(rBaseNoGen, rTurn1WithGen, idx),
+				Summary:    fmt.Sprintf("Turn 1 system/user prefix mutated at byte %d after appending tool turn - busts KV cache", idx),
+				Details:    formatDiffContext(basePrefix, rTurn1WithGen, idx),
 				DurationMs: time.Since(start).Milliseconds(),
 				Metrics:    map[string]any{"first_diff_byte": idx, "mode": m.label},
 			}
@@ -471,15 +513,16 @@ func checkPrefixStability(tmplSrc, bos, eos string) probe.ProbeResult {
 
 		// Verify Step B prefix: Turn 1 (with <think> + 2 tool calls + tool results) must remain
 		// a strict byte-for-byte prefix of Turn 2 when the next user message arrives!
-		if !strings.HasPrefix(rTurn2WithGen, rTurn1NoGen) {
-			idx := firstDiffIndex(rTurn1NoGen, rTurn2WithGen)
-			reason := diagnosePrefixBreak(rTurn1NoGen, rTurn2WithGen, idx)
+		turn1Prefix := trimTrainingEOS(rTurn1NoGen, rTurn2WithGen, eos)
+		if !strings.HasPrefix(rTurn2WithGen, turn1Prefix) {
+			idx := firstDiffIndex(turn1Prefix, rTurn2WithGen)
+			reason := diagnosePrefixBreak(turn1Prefix, rTurn2WithGen, idx)
 			return probe.ProbeResult{
 				ID:         "template_prefix_stability",
 				Status:     probe.StatusFail,
 				Cause:      probe.CauseKVCacheBreak,
-				Summary:    fmt.Sprintf("Turn 2 mutated Turn 1 prefix at byte %d (%s) — busts llama.cpp/vLLM KV cache!", idx, reason),
-				Details:    formatDiffContext(rTurn1NoGen, rTurn2WithGen, idx),
+				Summary:    fmt.Sprintf("Turn 2 mutated Turn 1 prefix at byte %d (%s) - busts llama.cpp/vLLM KV cache!", idx, reason),
+				Details:    formatDiffContext(turn1Prefix, rTurn2WithGen, idx),
 				DurationMs: time.Since(start).Milliseconds(),
 				Metrics:    map[string]any{"first_diff_byte": idx, "mode": m.label, "reason": reason},
 			}
@@ -543,7 +586,7 @@ func checkDynamicTime(tmplSrc, bos, eos string, initialObs *templateObserver) pr
 			ID:         "template_dynamic_time",
 			Status:     probe.StatusFail,
 			Cause:      probe.CauseKVCacheBreak,
-			Summary:    fmt.Sprintf("live clock/timestamp injected at byte %d (changes every minute/second) — busts KV cache on every turn", idx),
+			Summary:    fmt.Sprintf("live clock/timestamp injected at byte %d (changes every minute/second) - busts KV cache on every turn", idx),
 			Details:    formatDiffContext(r1, r1m, idx),
 			DurationMs: dur,
 		}
@@ -554,7 +597,7 @@ func checkDynamicTime(tmplSrc, bos, eos string, initialObs *templateObserver) pr
 			ID:         "template_dynamic_time",
 			Status:     probe.StatusWarn,
 			Cause:      probe.CauseKVCacheBreak,
-			Summary:    fmt.Sprintf("current date injected via strftime_now/now() at byte %d — invalidates KV cache across midnight", idx),
+			Summary:    fmt.Sprintf("current date injected via strftime_now/now() at byte %d - invalidates KV cache across midnight", idx),
 			Details:    formatDiffContext(r1, r2d, idx),
 			DurationMs: dur,
 		}
@@ -861,4 +904,249 @@ func firstNonNil(errs ...error) error {
 		}
 	}
 	return nil
+}
+
+// hfGenerationControlStructure implements HuggingFace's {% generation %}...{% endgeneration %}
+// assistant-token masking block as a transparent passthrough during inference rendering.
+type hfGenerationControlStructure struct {
+	location *tokens.Token
+	wrapper  *nodes.Wrapper
+}
+
+func (g *hfGenerationControlStructure) Position() *tokens.Token { return g.location }
+func (g *hfGenerationControlStructure) String() string {
+	t := g.Position()
+	return fmt.Sprintf("GenerationControlStructure(Line=%d Col=%d)", t.Line, t.Col)
+}
+func (g *hfGenerationControlStructure) Execute(r *exec.Renderer, _ *nodes.ControlStructureBlock) error {
+	return r.ExecuteWrapper(g.wrapper)
+}
+
+func hfGenerationParser(p *parser.Parser, args *parser.Parser) (nodes.ControlStructure, error) {
+	cs := &hfGenerationControlStructure{location: p.Current()}
+	wrapper, endargs, err := p.WrapUntil("endgeneration")
+	if err != nil {
+		return nil, err
+	}
+	if !endargs.End() {
+		return nil, endargs.Error("Arguments not allowed on endgeneration.", nil)
+	}
+	if !args.End() {
+		return nil, args.Error("Arguments not allowed on generation.", nil)
+	}
+	cs.wrapper = wrapper
+	return cs, nil
+}
+
+// summarizeTemplateError strips the embedded full template source that gonja prepends to parse errors,
+// preserving the tail where the root cause (such as raise_exception or syntax location) appears.
+func summarizeTemplateError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if strings.HasPrefix(msg, "failed to parse template '") {
+		if idx := strings.LastIndex(msg, "': "); idx >= 0 && idx+3 < len(msg) {
+			msg = msg[idx+3:]
+		}
+	}
+	msg = strings.ReplaceAll(msg, "\n", " ")
+	msg = strings.Join(strings.Fields(msg), " ")
+	if len(msg) > 260 {
+		msg = "..." + msg[len(msg)-257:]
+	}
+	return msg
+}
+
+func setFilter(fs *exec.FilterSet, name string, fn exec.FilterFunction) {
+	if fs.Exists(name) {
+		_ = fs.Replace(name, fn)
+	} else {
+		_ = fs.Register(name, fn)
+	}
+}
+
+var hfStrMethods = buildHFStrMethods()
+
+func buildHFStrMethods() *exec.MethodSet[string] {
+	names := []string{
+		"capitalize", "capwords", "casefold", "center", "count", "encode",
+		"endswith", "expandtabs", "find", "format", "format_map",
+		"isalnum", "isalpha", "isascii", "isdecimal", "isdigit", "islower",
+		"isnumeric", "isprintable", "isspace", "istitle", "isupper",
+		"join", "ljust", "lower", "lstrip", "partition",
+		"removeprefix", "removesuffix", "replace", "rfind", "rjust",
+		"rpartition", "rsplit", "rstrip", "split", "splitlines",
+		"startswith", "strip", "swapcase", "title", "upper", "zfill",
+	}
+	m := make(map[string]exec.Method[string], len(names))
+	for _, n := range names {
+		if fn, ok := builtins.Methods.Str.Get(n); ok {
+			m[n] = fn
+		}
+	}
+	m["replace"] = hfStrReplace
+	m["split"] = hfStrSplit
+	m["strip"] = hfStrStrip
+	m["lstrip"] = hfStrLStrip
+	m["rstrip"] = hfStrRStrip
+	return exec.NewMethodSet[string](m)
+}
+
+// hfStringList wraps []string to implement exec.ItemGetter with Python-accurate negative indexing
+// (working around gonja/v2's val.Len() > -t off-by-one on single-element slices like "" .split("</think>")[-1]).
+type hfStringList []string
+
+func (l hfStringList) GetItem(key any) (*exec.Value, bool) {
+	idx, ok := key.(int)
+	if !ok {
+		return exec.AsValue(nil), false
+	}
+	if idx < 0 {
+		idx = len(l) + idx
+	}
+	if idx < 0 || idx >= len(l) {
+		return exec.AsValue(nil), false
+	}
+	return exec.AsValue(l[idx]), true
+}
+
+// hfAnyList wraps []any with Python-accurate negative indexing for the |list filter.
+type hfAnyList []any
+
+func (l hfAnyList) GetItem(key any) (*exec.Value, bool) {
+	idx, ok := key.(int)
+	if !ok {
+		return exec.AsValue(nil), false
+	}
+	if idx < 0 {
+		idx = len(l) + idx
+	}
+	if idx < 0 || idx >= len(l) {
+		return exec.AsValue(nil), false
+	}
+	return exec.AsValue(l[idx]), true
+}
+
+func hfFilterList(_ *exec.Evaluator, in *exec.Value, _ *exec.VarArgs) *exec.Value {
+	if in.IsError() {
+		return in
+	}
+	if in.IsString() {
+		runes := []rune(in.String())
+		out := make(hfAnyList, len(runes))
+		for i, r := range runes {
+			out[i] = string(r)
+		}
+		return exec.AsValue(out)
+	}
+	var out hfAnyList
+	in.Iterate(func(_, _ int, key, value *exec.Value) bool {
+		if value != nil {
+			out = append(out, key.Interface())
+		} else {
+			out = append(out, key.Interface())
+		}
+		return true
+	}, func() {})
+	return exec.AsValue(out)
+}
+
+func hfStrStrip(self string, _ *exec.Value, arguments *exec.VarArgs) (any, error) {
+	if len(arguments.Args) == 0 || arguments.Args[0].IsNil() {
+		return strings.TrimSpace(self), nil
+	}
+	return strings.Trim(self, arguments.Args[0].String()), nil
+}
+
+func hfStrLStrip(self string, _ *exec.Value, arguments *exec.VarArgs) (any, error) {
+	if len(arguments.Args) == 0 || arguments.Args[0].IsNil() {
+		return strings.TrimLeft(self, " \t\n\r\f\v"), nil
+	}
+	return strings.TrimLeft(self, arguments.Args[0].String()), nil
+}
+
+func hfStrRStrip(self string, _ *exec.Value, arguments *exec.VarArgs) (any, error) {
+	if len(arguments.Args) == 0 || arguments.Args[0].IsNil() {
+		return strings.TrimRight(self, " \t\n\r\f\v"), nil
+	}
+	return strings.TrimRight(self, arguments.Args[0].String()), nil
+}
+
+// hfStrReplace implements Python str.replace(old, new[, count]) where count is optional (default -1).
+func hfStrReplace(self string, _ *exec.Value, arguments *exec.VarArgs) (any, error) {
+	if len(arguments.Args) < 2 || len(arguments.Args) > 3 {
+		return nil, exec.ErrInvalidCall(errors.New("replace() takes 2 or 3 positional arguments"))
+	}
+	oldStr := arguments.Args[0].String()
+	newStr := arguments.Args[1].String()
+	count := -1
+	if len(arguments.Args) == 3 {
+		count = arguments.Args[2].Integer()
+	}
+	if count < 0 {
+		return strings.ReplaceAll(self, oldStr, newStr), nil
+	}
+	return strings.Replace(self, oldStr, newStr, count), nil
+}
+
+// hfStrSplit implements Python str.split([sep[, maxsplit]]) preserving [""] when splitting "" by a non-empty sep.
+func hfStrSplit(self string, _ *exec.Value, arguments *exec.VarArgs) (any, error) {
+	if len(arguments.Args) > 2 {
+		return nil, exec.ErrInvalidCall(errors.New("split() takes at most 2 positional arguments"))
+	}
+	hasSep := len(arguments.Args) >= 1 && !arguments.Args[0].IsNil()
+	maxsplit := -1
+	if len(arguments.Args) == 2 && !arguments.Args[1].IsNil() {
+		maxsplit = arguments.Args[1].Integer()
+	}
+	if !hasSep {
+		if maxsplit < 0 {
+			return hfStringList(strings.Fields(self)), nil
+		}
+		// Match Python whitespace splitting with maxsplit.
+		trimmed := strings.TrimLeft(self, " \t\n\r\f\v")
+		if trimmed == "" {
+			return hfStringList{}, nil
+		}
+		if maxsplit == 0 {
+			return hfStringList{trimmed}, nil
+		}
+		var parts []string
+		rem := trimmed
+		for len(parts) < maxsplit {
+			idx := strings.IndexAny(rem, " \t\n\r\f\v")
+			if idx < 0 {
+				break
+			}
+			parts = append(parts, rem[:idx])
+			rem = strings.TrimLeft(rem[idx:], " \t\n\r\f\v")
+			if rem == "" {
+				return hfStringList(parts), nil
+			}
+		}
+		parts = append(parts, rem)
+		return hfStringList(parts), nil
+	}
+	sep := arguments.Args[0].String()
+	if sep == "" {
+		return nil, exec.ErrInvalidCall(errors.New("empty separator"))
+	}
+	if maxsplit < 0 {
+		return hfStringList(strings.Split(self, sep)), nil
+	}
+	return hfStringList(strings.SplitN(self, sep, maxsplit+1)), nil
+}
+
+// trimTrainingEOS removes a trailing eos_token emitted solely because add_generation_prompt=false
+// (for example, Phi templates with {% if add_generation_prompt %}<|assistant|>{% else %}{{ eos_token }}{% endif %}).
+func trimTrainingEOS(noGenPrefix, nextTurnWithGen, eos string) string {
+	if eos == "" || strings.HasPrefix(nextTurnWithGen, noGenPrefix) {
+		return noGenPrefix
+	}
+	trimmed := strings.TrimSuffix(noGenPrefix, eos)
+	if trimmed != noGenPrefix && strings.HasPrefix(nextTurnWithGen, trimmed) {
+		return trimmed
+	}
+	return noGenPrefix
 }

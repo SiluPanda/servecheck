@@ -16,7 +16,7 @@ recipes:
       - stream_angle_bracket
       - stream_tool_delta
     flags: "--enable-auto-tool-choice --tool-strict-level parameter --tool-call-parser qwen3_coder"
-    note: "Enables Qwen3-aware tool parsing, strict parameter grammar enforcement (fixes ~8% nested schema drops), and angle-bracket streaming isolation."
+    note: "Enables Qwen3-aware tool parsing, strict parameter grammar enforcement (prevents nested schema field drops), and angle-bracket streaming isolation."
     min_version: "0.8.0"
 
   - id: vllm-qwen3-reasoning
@@ -101,8 +101,8 @@ recipes:
     probes:
       - tool_role_roundtrip
       - template_tool_render
-    flags: "--chat-template /path/to/tool_chat_template.jinja"
-    note: "Provide an explicit tool-capable chat template if the model's embedded template rejects role='tool'."
+    flags: "servecheck hf <org/repo> --write-fixed-template ./tool_template.jinja && vllm serve <org/repo> --chat-template ./tool_template.jinja"
+    note: "Generate a verified tool-capable chat template with --write-fixed-template and pass it to vLLM if the embedded template drops tools or rejects role='tool'."
 
   - id: vllm-json-schema-xgrammar
     engine: vllm
@@ -120,8 +120,8 @@ recipes:
       - multi_tool_kv_prefix
       - template_prefix_stability
       - template_dynamic_time
-    flags: "--enable-prefix-caching --chat-template /path/to/prefix_stable_template.jinja"
-    note: "Enables Automatic Prefix Caching (APC); ensure your chat template does not strip prior-turn <think> blocks, inject live timestamps, or reorder tool-arg JSON keys."
+    flags: "servecheck hf <org/repo> --write-fixed-template ./prefix_stable.jinja && vllm serve <org/repo> --enable-prefix-caching --chat-template ./prefix_stable.jinja"
+    note: "Generate a verified prefix-stable template with --write-fixed-template (keeps prior-turn <think> blocks intact and avoids strftime_now) and enable Automatic Prefix Caching (APC)."
 
   - id: vllm-mtp-stream-index
     engine: vllm
@@ -205,8 +205,8 @@ recipes:
       - template_dynamic_time
       - template_tool_render
       - template_present
-    flags: "--jinja --cache-reuse 256 --chat-template-file ./fixed_prefix_stable.jinja"
-    note: "Override the embedded GGUF template with a prefix-stable Jinja template (do not strip prior-turn <think> blocks or inject strftime_now) and enable KV cache slot reuse."
+    flags: "servecheck gguf <model.gguf> --write-fixed-template ./prefix_stable.jinja && llama-server --jinja --cache-reuse 256 --chat-template-file ./prefix_stable.jinja"
+    note: "Generate a verified prefix-stable Jinja template with --write-fixed-template (keeps prior-turn <think> blocks and tool definitions intact, removes strftime_now) and enable KV cache slot reuse."
 
   # ==================== SGLang ====================
   - id: sglang-qwen3-tool-reasoning
@@ -279,8 +279,8 @@ recipes:
       - multi_tool_kv_prefix
       - template_prefix_stability
       - template_dynamic_time
-    flags: "--chat-template /path/to/prefix_stable.jinja  # keep RadixAttention enabled (do not pass --disable-radix-cache)"
-    note: "SGLang RadixAttention caches shared prefixes automatically unless the chat template mutates prior turns or injects live timestamps."
+    flags: "servecheck hf <org/repo> --write-fixed-template ./prefix_stable.jinja && python -m sglang.launch_server --model-path <org/repo> --chat-template ./prefix_stable.jinja"
+    note: "SGLang RadixAttention caches shared prefixes automatically once you replace templates that mutate prior turns or inject live timestamps."
 
   - id: sglang-reasoning-generic
     engine: sglang
@@ -345,8 +345,8 @@ recipes:
       - think_decoy_isolation
       - stream_tool_delta
       - stream_angle_bracket
-    flags: "mlx_lm.server --model <id> --chat-template-file ./tool_chat_template.jinja"
-    note: "Upgrade mlx-lm (>=0.24) for native tool_call_parser support and pass a validated tool chat template."
+    flags: "servecheck hf <org/repo> --write-fixed-template ./tool_template.jinja && mlx_lm.server --model <org/repo> --chat-template-file ./tool_template.jinja"
+    note: "Upgrade mlx-lm (>=0.24) for native tool_call_parser support and generate a verified tool template with --write-fixed-template."
 
   - id: mlx-reasoning
     engine: mlx
@@ -363,8 +363,8 @@ recipes:
       - multi_tool_kv_prefix
       - template_prefix_stability
       - template_dynamic_time
-    flags: "mlx_lm.server --model <id> --chat-template-file ./prefix_stable.jinja"
-    note: "mlx-lm caches the longest matching token prefix; any prior-turn <think> stripping or dynamic timestamp invalidates the prompt cache."
+    flags: "servecheck hf <org/repo> --write-fixed-template ./prefix_stable.jinja && mlx_lm.server --model <org/repo> --chat-template-file ./prefix_stable.jinja"
+    note: "mlx-lm caches the longest matching token prefix; generate a verified prefix-stable template with --write-fixed-template."
 
   - id: mlx-json-schema
     engine: mlx
